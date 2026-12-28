@@ -376,6 +376,11 @@ def script_to_html(
     document._session_context = lambda: MockSessionContext(document=document)  # type: ignore
     with set_curdoc(document):
         app.initialize_document(document)
+        # Bokeh logs handler errors rather than raising them. A failed script
+        # may have already added roots, but must not be exported as a valid app.
+        for app_handler in app.handlers:
+            if app_handler.failed:
+                raise RuntimeError(app_handler.error or f'Error running {app_name}')
         state._on_load(None)
     source = app._handlers[0]._runner.source
 

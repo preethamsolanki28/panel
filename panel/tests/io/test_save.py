@@ -20,7 +20,7 @@ from panel import bind
 from panel.config import config
 from panel.io.convert import (
     BOKEH_CDN_WHL, BOKEH_VERSION, PANEL_CDN_WHL, PYODIDE_MODULE_URL,
-    PYODIDE_PYC_MODULE_URL, PYODIDE_VERSION, script_to_html,
+    PYODIDE_PYC_MODULE_URL, PYODIDE_VERSION, convert_app, script_to_html,
 )
 from panel.io.resources import CDN_DIST
 from panel.io.state import state
@@ -167,6 +167,58 @@ def test_pyodide_template_uses_page_loader():
 
     assert html.count('id="loader"') == 1
     assert '<body class=' not in html
+
+
+@pytest.mark.parametrize('servable', [False, True])
+@pytest.mark.parametrize('source_type', ['path', 'stream'])
+def test_script_to_html_reports_script_error(tmp_path, servable, source_type):
+    source = "import panel as pn\n"
+    if servable:
+        source += "pn.pane.Str('Partial app').servable()\n"
+    source += "raise RuntimeError('Intentional app failure')\n"
+    if source_type == 'path':
+        app = tmp_path / 'broken.py'
+        app.write_text(source, encoding='utf-8')
+    else:
+        app = StringIO(source)
+
+    with pytest.raises(RuntimeError, match='Intentional app failure'):
+        script_to_html(app)
+
+
+@pytest.mark.parametrize('servable', [False, True])
+def test_convert_app_does_not_write_failed_apps(tmp_path, capsys, servable):
+    source = "import panel as pn\n"
+    if servable:
+        source += "pn.pane.Str('Partial app').servable()\n"
+    source += "raise RuntimeError('Intentional app failure')\n"
+    app = tmp_path / 'broken.py'
+    app.write_text(source, encoding='utf-8')
+
+    result = convert_app(app, dest_path=tmp_path, requirements=[])
+    stdout = capsys.readouterr().out
+
+    assert result is None
+    assert 'Failed to convert' in stdout
+    assert 'Intentional app failure' in stdout
+    assert 'Successfully converted' not in stdout
+    assert not (tmp_path / 'broken.html').exists()
+    assert not (tmp_path / 'broken.js').exists()
+
+
+def test_convert_app_writes_valid_app(tmp_path, capsys):
+    app = tmp_path / 'working.py'
+    app.write_text("import panel as pn\npn.pane.Str('Ready').servable()", encoding='utf-8')
+
+    assert convert_app(app, dest_path=tmp_path, requirements=[]) == ('working', 'working.html')
+    assert 'Successfully converted' in capsys.readouterr().out
+    assert (tmp_path / 'working.html').exists()
+    assert (tmp_path / 'working.js').exists()
+
+
+def test_script_to_html_reports_no_contents():
+    with pytest.raises(RuntimeError, match='does not publish any Panel contents'):
+        script_to_html(StringIO("import panel as pn"))
 
 
 def test_save_inline_resources():
